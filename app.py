@@ -14,7 +14,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from forecast_engine import DataError, forecast, signal_label
-from market_data import fetch_silver_futures, load_csv
+from market_data import fetch_daily_closes, FUTURES_SYMBOLS, fetch_metal_futures, fetch_silver_futures, load_csv
 
 st.set_page_config(page_title="SilverSignal · Historical Forecast Lab", page_icon=str(Path(__file__).with_name("silversignal-icon-1.png")), layout="wide", initial_sidebar_state="expanded")
 st.markdown("""
@@ -37,8 +37,12 @@ h1 {font-size: 2.9rem !important;}
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def cached_yahoo(period: str) -> pd.DataFrame:
-    return fetch_silver_futures(period)
+def cached_yahoo(period: str, metal: str) -> pd.DataFrame:
+    if metal == "Silver":
+        return fetch_silver_futures(period)
+    if metal in FUTURES_SYMBOLS:
+        return fetch_metal_futures(metal, period)
+    return fetch_daily_closes(metal, period)
 
 
 @st.cache_data(show_spinner=False)
@@ -48,22 +52,52 @@ def cached_model(prices: pd.DataFrame, horizon: int):
 
 st.logo(str(Path(__file__).with_name("silversignal-icon-1.png")))
 st.sidebar.markdown("### SilverSignal")
-st.sidebar.caption("Silver market research · experimental model")
-view = st.sidebar.radio("View", ["Dashboard", "Forecast notebook", "XEL investment history", "Hawaiian Electric investment history"])
-if view in ("XEL investment history", "Hawaiian Electric investment history"):
+sections = (*FUTURES_SYMBOLS, "Stocks")
+requested = st.query_params.get("market", "silver").lower()
+initial = next((i for i, name in enumerate(sections) if name.lower() == requested), 0)
+
+
+def update_market_link():
+    st.query_params["market"] = st.session_state.market.lower()
+
+
+# The URL initializes new sessions. Keep the widget default stable on reruns.
+if "market" not in st.session_state:
+    st.session_state.market = sections[initial]
+section = st.radio("Market", sections, key="market", horizontal=True,
+                   on_change=update_market_link)
+if section == "Stocks":
     from xel_history import show_calculator
-    show_calculator("HE" if view.startswith("Hawaiian Electric") else "XEL")
-    st.stop()
+    stocks = {"Xcel Energy (XEL)": "XEL", "Hawaiian Electric Industries (HE)": "HE"}
+    company = st.selectbox("Stock", list(stocks))
+    asset = stocks[company]
+    symbol, unit = asset, "share"
+    live_source = f"Yahoo {symbol} daily close"
+    view = st.sidebar.radio("View", ["Investment history", "Dashboard", "Forecast notebook"])
+    if view == "Investment history":
+        show_calculator(asset)
+        st.stop()
+else:
+    asset = section
+    symbol = FUTURES_SYMBOLS[asset]
+    unit = "pound" if asset == "Copper" else "troy ounce"
+    live_source = f"Yahoo {asset.lower()} futures"
+    view = st.sidebar.radio("View", ["Dashboard", "Forecast notebook"])
+st.sidebar.caption("Historical market research · experimental model")
+book = notebook_path()
+if asset != "Silver":
+    book = book.with_name(f"{asset.lower()}-forecasts.sqlite3")
+
 if view == "Forecast notebook":
     st.title("Forecast notebook")
-    st.caption("First-issued Yahoo SI=F calls saved on this computer. Each row is a forecast you actually opened. Times are UTC.")
+    st.caption(f"First-issued {asset.lower()} forecasts ({symbol}) saved on this host. Each row is a forecast you actually opened. Times are UTC.")
     try:
-        rows = read_notebook(notebook_path())
+        rows = read_notebook(book)
     except (OSError, sqlite3.Error) as exc:
         st.error(f"Could not open the forecast notebook: {exc}")
         st.stop()
     if rows.empty:
-        st.info("No forecasts recorded yet. Open the dashboard with Yahoo silver futures and select a horizon.")
+        st.info(f"No {asset.lower()} forecasts recorded yet. Open the dashboard with {live_source} and select a horizon.")
         st.stop()
     history_key = st.selectbox("Training history", rows.history.unique())
     horizon_key = st.selectbox("Trading sessions", sorted(rows.loc[rows.history == history_key, "horizon"].unique()))
@@ -79,16 +113,34 @@ if view == "Forecast notebook":
                  "origin_price":"Starting price", "projected_price":"Expected price",
                  "target":"Outcome date", "actual":"Actual close", "model_up":"Model P(up)",
                  "baseline_up":"Baseline P(up)"}), hide_index=True)
-    st.download_button("Export notebook CSV", rows.to_csv(index=False), "silversignal_notebook.csv", "text/csv")
+    st.download_button("Export notebook CSV", rows.assign(symbol=symbol).to_csv(index=False), f"{asset.lower()}_notebook.csv", "text/csv")
     st.stop()
-source = st.sidebar.radio("Price history source", ["Yahoo silver futures", "Bundled silver history (2017–2025)", "Upload daily CSV"], index=0)
+if asset == "Silver":
+    archive_option = "Bundled silver history (2017–2025)"
+    archive_file = "silver_usd_2017_2025.csv"
+    archive_credit = "Exchange-Rates.org historical silver archive (2017–2025)"
+elif asset == "Gold":
+    archive_option = "Bundled gold history (2016–2026)"
+    archive_file = "gold_gc_2016_2026.csv"
+    archive_credit = "Archived Yahoo GC=F gold futures through November 25, 2026"
+elif asset == "Copper":
+    archive_option = "Bundled copper history (2016–2026)"
+    archive_file = "copper_hg_2016_2026.csv"
+    archive_credit = "Archived Yahoo HG=F copper futures through November 25, 2026"
+else:
+    archive_option = None
+sources = [live_source]
+if archive_option:
+    sources.append(archive_option)
+sources.append("Upload daily CSV")
+source = st.sidebar.radio("Price history source", sources, key=f"source_{asset}")
 period = st.sidebar.selectbox("Download history", ["10y", "5y", "max"], index=0,
-                              disabled=source != "Yahoo silver futures")
+                              disabled=source != live_source)
 uploaded = None
 if source == "Upload daily CSV":
-    uploaded = st.sidebar.file_uploader("Choose CSV", type=["csv"], help="Columns: Date, Close. At least 650 daily records.")
-    st.sidebar.caption("Data must be actual daily silver prices, preferably USD per troy ounce.")
-if st.sidebar.button("Refresh downloaded prices", disabled=source != "Yahoo silver futures", use_container_width=True):
+    uploaded = st.sidebar.file_uploader("Choose CSV", type=["csv"], key=f"csv_{asset}", help="Columns: Date, Close. At least 650 daily records.")
+    st.sidebar.caption(f"Data must be actual daily {asset.lower()} prices, preferably USD per {unit}.")
+if st.sidebar.button("Refresh downloaded prices", disabled=source != live_source, use_container_width=True):
     cached_yahoo.clear()
     cached_model.clear()
     st.rerun()
@@ -96,11 +148,14 @@ st.sidebar.divider()
 st.sidebar.markdown("**What this model uses**")
 st.sidebar.markdown("Past price changes, 20/60-day averages, volatility, 14-day RSI, and distance from a 252-day high. It does **not** know tomorrow's news, Fed decisions, mine supply, or industrial demand.")
 st.sidebar.markdown("**Data warning**")
-st.sidebar.caption("SI=F is a delayed Yahoo Finance continuous front-month *futures* series. Contract rolling can create artificial jumps. A dealer's spot or sterling-scrap quote will differ.")
+if section == "Stocks":
+    st.sidebar.caption("Forecasts use daily closing prices. Investment history includes dividends.")
+else:
+    st.sidebar.caption(f"{symbol} is a delayed Yahoo Finance continuous front-month *futures* series. Contract rolling can create artificial jumps. A dealer's spot or scrap quote will differ.")
 
-st.markdown('<div class="hero-eyebrow">HISTORICAL MARKET RESEARCH / SILVER</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="hero-eyebrow">HISTORICAL MARKET RESEARCH / {asset.upper()}</div>', unsafe_allow_html=True)
 st.title("SilverSignal")
-st.markdown('<div class="hero-sub">When might silver rise? Study historical price behavior, see a testable prediction, and check whether the model performed better than a simple guess.</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="hero-sub">When might {asset.lower()} rise? Study historical price behavior, see a testable prediction, and check whether the model performed better than a simple guess.</div>', unsafe_allow_html=True)
 
 with st.container():
     horizon = st.segmented_control("Forecast horizon (trading sessions)", options=[5, 10, 20, 60],
@@ -109,20 +164,20 @@ if horizon is None:
     horizon = 20
 
 if source == "Upload daily CSV" and uploaded is None:
-    st.info("Upload a Date/Close CSV in the sidebar to start. Switch to Yahoo silver futures for automatic history.")
+    st.info(f"Upload a Date/Close CSV in the sidebar to start. Switch to {live_source} for automatic history.")
     with st.expander("Example CSV format"):
         st.code("Date,Close\n2024-01-02,23.97\n2024-01-03,23.82\n2024-01-04,23.74", language="csv")
     st.stop()
 
 try:
     with st.spinner("Loading market history and running chronological backtest..."):
-        if source == "Yahoo silver futures":
-            prices = cached_yahoo(period)
+        if source == live_source:
+            prices = cached_yahoo(period, asset)
         elif source == "Upload daily CSV":
             prices = load_csv(uploaded.getvalue())
         else:
-            prices = load_csv(Path(__file__).with_name("silver_usd_2017_2025.csv").read_bytes())
-        if source == "Yahoo silver futures":
+            prices = load_csv(Path(__file__).with_name(archive_file).read_bytes())
+        if source == live_source:
             # A provider can publish a partial daily bar. Only use prior calendar dates.
             market_day = pd.Timestamp.now(tz="America/New_York").date()
             prices = prices.loc[prices["Date"].dt.date < market_day]
@@ -135,9 +190,9 @@ except Exception as exc:
     st.error(f"Unexpected data or forecasting problem: {type(exc).__name__}: {exc}")
     st.stop()
 
-if source == "Yahoo silver futures":
+if source == live_source:
     try:
-        recorded = update_notebook(notebook_path(), result, period, pd.Timestamp.now(tz="UTC"))
+        recorded = update_notebook(book, result, period, pd.Timestamp.now(tz="UTC"))
         if recorded:
             st.caption("Saved in Forecast notebook. The first call for this price date, horizon and history is kept.")
         else:
@@ -145,9 +200,12 @@ if source == "Yahoo silver futures":
     except (OSError, sqlite3.Error) as exc:
         st.warning(f"Forecast available, but the local notebook could not be updated: {exc}")
 
+if source == archive_option:
+    st.info(f"Historical replay · {archive_credit}.")
+
 freshness = (dt.date.today() - result.last_date.date()).days
 if freshness > 7:
-    st.warning(f"Latest observation is {freshness} calendar days old. Do not treat this as a current silver forecast.")
+    st.warning(f"Latest observation is {freshness} calendar days old. Do not treat this as a current {asset.lower()} forecast.")
 label, explanation = signal_label(result)
 st.markdown(f'<span class="tag">{label}</span>', unsafe_allow_html=True)
 st.caption(explanation)
@@ -160,16 +218,16 @@ m3.metric(f"PROJECTED / {horizon} SESSIONS", f"${result.predicted_price:,.2f}",
 st.markdown(f"**Indicative 10th–90th percentile range**  "
             f"USD {result.lower_price:,.2f} to USD {result.upper_price:,.2f}")
 st.caption(f"Data through {result.last_date:%b %d, %Y} · "+
-           ("Yahoo SI=F delayed front-month silver futures" if source == "Yahoo silver futures" else
-            "Your uploaded CSV" if source == "Upload daily CSV" else "Exchange-Rates.org historical silver archive (2017–2025)")+
-           " · All dollar prices are per troy ounce if your source is quoted that way. Forecasts are experimental.")
+           (f"{live_source} ({symbol})" if source == live_source else
+            "Your uploaded CSV" if source == "Upload daily CSV" else archive_credit)+
+           f" · All dollar prices are per {unit} if your source is quoted that way. Forecasts are experimental.")
 
 tab1, tab2, tab3 = st.tabs(["Price & outlook", "Did the model work?", "Method & limitations"])
 
 with tab1:
     c_main, c_small = st.columns([2.4,1], gap="large")
     with c_main:
-        st.subheader("Silver price history")
+        st.subheader(f"{asset} price history")
         chart_history = result.historic.copy()
         chart_history["MA20"] = chart_history["Close"].rolling(20,min_periods=20).mean()
         chart_history["MA60"] = chart_history["Close"].rolling(60,min_periods=60).mean()
@@ -178,7 +236,7 @@ with tab1:
             window_days = {"1 year":365, "3 years":1096, "5 years":1826}[choice]
             chart_history = chart_history[chart_history["Date"] >= result.last_date-pd.Timedelta(days=window_days)].copy()
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=chart_history["Date"],y=chart_history["Close"],name="Silver close",mode="lines",line=dict(color="#e7c28f",width=2.8)))
+        fig.add_trace(go.Scatter(x=chart_history["Date"],y=chart_history["Close"],name=f"{asset} close",mode="lines",line=dict(color="#e7c28f",width=2.8)))
         fig.add_trace(go.Scatter(x=chart_history["Date"],y=chart_history["MA20"],name="20-session avg",mode="lines",line=dict(color="#8ac8dc",width=1.5)))
         fig.add_trace(go.Scatter(x=chart_history["Date"],y=chart_history["MA60"],name="60-session avg",mode="lines",line=dict(color="#8b9bc7",width=1.5)))
         future_date = result.last_date + pd.offsets.BDay(horizon)
@@ -186,7 +244,7 @@ with tab1:
         fig.add_trace(go.Scatter(x=[future_date,future_date],y=[result.lower_price,result.upper_price],name="Error-based band",mode="lines",line=dict(color="#f7a96f",width=9),opacity=.35))
         fig.update_layout(height=420,margin=dict(l=0,r=15,b=20,t=15),paper_bgcolor="#0b121a",plot_bgcolor="#0b121a",
                           font=dict(color="#a6b8c8"),legend=dict(orientation="h",y=-.18,x=0),
-                          yaxis_title="USD / troy oz (if market source)",xaxis=dict(showgrid=False),
+                          yaxis_title=f"USD / {unit} (if market source)",xaxis=dict(showgrid=False),
                           yaxis=dict(gridcolor="#1b2d3b"),hovermode="x unified")
         st.plotly_chart(fig, use_container_width=True)
         st.caption("The forecast endpoint is approximately business-day dated; exchange holidays and futures roll dates are not modeled. The vertical band reflects past holdout residuals, not a guaranteed range.")
@@ -236,22 +294,22 @@ with tab2:
     fig2.update_layout(height=310, margin=dict(l=0,r=10,t=10,b=10),paper_bgcolor="#0b121a",plot_bgcolor="#0b121a",font=dict(color="#a6b8c8"),
                        xaxis=dict(showgrid=False),yaxis=dict(title="Model estimate",range=[0,1],tickformat=".0%",gridcolor="#1b2d3b"))
     st.plotly_chart(fig2,use_container_width=True)
-    st.download_button("Export backtest predictions (CSV)",bt.to_csv(index=False).encode("utf-8"),file_name="silver_backtest.csv",mime="text/csv")
+    st.download_button("Export backtest predictions (CSV)",bt.to_csv(index=False).encode("utf-8"),file_name=f"{asset.lower()}_backtest.csv",mime="text/csv")
 
 with tab3:
     st.subheader("How the model works")
     st.markdown("""
 1. Gather hundreds to thousands of **historical daily closes**; remove duplicate, invalid, and missing values.
 2. Compute features using only information available **on or before each day's close**: 1/5/20/60-day returns, moving averages, volatility, RSI, and distance to a 252-session high.
-3. Label each day by whether silver ended higher **5, 10, 20 or 60 trading sessions later**, depending on your selected horizon.
+3. Label each day by whether the asset ended higher **5, 10, 20 or 60 trading sessions later**, depending on your selected horizon.
 4. Fit a regularized **logistic regression** for direction and a **ridge regression** for the size of the return.
 5. Walk forward through the final quarter in 20-session blocks. Refit on expanding history with a full horizon gap. Score against the updated training up-rate and a zero-return projection.
 6. Refit on all fully known historical outcomes, then estimate direction and a potential future price. The display band uses the 10th and 90th percentiles of residuals on the held-out period.
 """)
-    st.warning("Research tool, not investment advice. No historical-price model can reliably tell you when silver *will* rise. Historical tests can be unstable, affected by changing market regimes, overlapping outcomes, unmodeled news and futures-contract changes. Model probabilities are **not externally calibrated**. Avoid using the estimates alone to buy, sell or time silver.")
+    st.warning("Research tool, not investment advice. No historical-price model can reliably tell you when prices *will* rise. Historical tests can be unstable, affected by changing market regimes, overlapping outcomes, unmodeled news and futures-contract changes. Model probabilities are **not externally calibrated**. Avoid using the estimates alone to buy, sell or time the market.")
     st.markdown("**Raw data & transparency**")
-    st.download_button("Download cleaned price history (CSV)",result.historic.to_csv(index=False).encode("utf-8"),file_name="silver_history.csv",mime="text/csv")
-    st.markdown("Yahoo Finance silver futures page: [SI=F historical prices](https://finance.yahoo.com/quote/SI%3DF/history/). Historical CSV can instead contain real spot prices, if your own data source provides them.")
+    st.download_button("Download cleaned price history (CSV)",result.historic.to_csv(index=False).encode("utf-8"),file_name=f"{asset.lower()}_history.csv",mime="text/csv")
+    st.markdown(f"Yahoo Finance [{symbol} historical prices](https://finance.yahoo.com/quote/{symbol}/history/). Historical CSV can instead contain real spot prices, if your own data source provides them.")
     st.caption("SilverSignal v0.3 · No accounts, no payments, no trade execution, no automatic monitoring. Models run locally wherever you host the Streamlit app.")
 
 

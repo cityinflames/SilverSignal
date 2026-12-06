@@ -6,11 +6,18 @@ import io
 import pandas as pd
 from forecast_engine import clean_prices, DataError
 
-SILVER_FUTURES_SYMBOL = "SI=F"
+FUTURES_SYMBOLS = {"Silver": "SI=F", "Gold": "GC=F", "Copper": "HG=F"}
 
 
 def fetch_silver_futures(period: str = "10y") -> pd.DataFrame:
-    """Yahoo Finance delayed continuous silver futures; not the local scrap spot quote."""
+    return fetch_metal_futures("Silver", period)
+
+
+def fetch_metal_futures(metal: str, period: str) -> pd.DataFrame:
+    return fetch_daily_closes(FUTURES_SYMBOLS[metal], period)
+
+
+def fetch_daily_closes(symbol: str, period: str) -> pd.DataFrame:
     if period not in ("5y", "10y", "max"):
         raise DataError("Unsupported history period.")
     try:
@@ -18,14 +25,14 @@ def fetch_silver_futures(period: str = "10y") -> pd.DataFrame:
     except ImportError as exc:
         raise DataError("Install requirements.txt to enable Yahoo Finance downloading.") from exc
     try:
-        df = yf.Ticker(SILVER_FUTURES_SYMBOL).history(
+        df = yf.Ticker(symbol).history(
             period=period, interval="1d", auto_adjust=False, actions=False,
             timeout=20, raise_errors=True,
         )
     except Exception as exc:
-        raise DataError("Yahoo Finance could not return silver data. Check the connection or upload a CSV. ") from exc
+        raise DataError(f"Yahoo Finance could not return {symbol} data. Check the connection or upload a CSV. ") from exc
     if df is None or df.empty or "Close" not in df.columns:
-        raise DataError("Yahoo Finance returned no valid silver close prices. Try again later or use CSV.")
+        raise DataError(f"Yahoo Finance returned no valid {symbol} close prices. Try again later or use CSV.")
     dates = pd.to_datetime(df.index).tz_localize(None).normalize()
     return clean_prices(pd.DataFrame({"Date": dates, "Close": df["Close"].to_numpy()}))
 
