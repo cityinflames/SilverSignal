@@ -1,34 +1,25 @@
-# 🎈 Blank app template
+# SilverSignal
 
-A simple Streamlit app template for you to modify!
+An evidence-first Streamlit research dashboard for silver, gold, copper and selected stocks. Historical forecasts are evaluated against naive baselines; the application does not establish a reliable trading edge or execute trades.
 
-[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://blank-app-template.streamlit.app/)
+## Run locally
 
-### How to run it on your own machine
+Use Python 3.10 or newer. From the repository root:
 
-Prerequisite: install `uv` if you don't already have it.
-
+```bash
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
-$ curl -LsSf https://astral.sh/uv/install.sh | sh
-```
 
-1. Sync the dependencies
+On Windows, you can also run `start_windows.bat`.
 
-   ```
-   $ uv sync
-   ```
+## Streamlit Cloud
 
-2. Run the app
+Deploy `cityinflames/SilverSignal` from `main` with `app.py` as the main file path. Existing deployments targeting `streamlit_app.py` can retain that path: it delegates to the same dashboard. Dependencies are in `requirements.txt`.
 
-   ```
-   $ uv run streamlit run streamlit_app.py
-   ```
+## Market data and validation
 
-## Gold research
-
-In the Dashboard or Forecast notebook, choose Gold in the Market menu. The dashboard supports Yahoo GC=F daily gold futures, the bundled November 2016–November 2026 price archive, and a personal Date/Close CSV. Silver stays the default. Gold uses the same walk-forward procedure as silver. Each metal has its own live notebook, exports and data-source controls. Archived and uploaded prices never create live calls. Gold notebook data is stored in gold-forecasts.sqlite3 alongside the existing silver database.
-
-The main Market menu switches between Silver, Gold and Stocks. Copy the browser address after choosing a market to share that section directly. Stocks includes the XEL and HE investment calculators.
+Silver is the default market. Metals support Yahoo futures, bundled historical data and Date/Close CSV uploads. Copy the browser address after selecting a market to share that section. See [VERIFICATION.md](VERIFICATION.md) for historical evaluation results and limitations. Run `python -m unittest discover -v` in the repository root to repeat the software checks, and `python compare_backtests.py` for the historical silver comparison.
 
 ## Unified markets and prediction ledger
 
