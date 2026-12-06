@@ -1,0 +1,35 @@
+name: SilverSignal deployment checks
+on:
+  push:
+    branches: [fix/streamlit-entrypoint-cleanup]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      SILVERSIGNAL_LEDGER_DIR: ${{ runner.temp }}/silversignal-ledger
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+      - name: Test canonical dashboard and engine
+        run: python -m unittest discover -v
+      - name: Test compatibility launcher with the same suite
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for path in Path(".").glob("test_*.py"):
+              source = path.read_text()
+              updated = source.replace('"app.py"', '"streamlit_app.py"')
+              if updated != source:
+                  path.write_text(updated)
+          PY
+          python -m unittest discover -v
