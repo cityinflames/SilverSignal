@@ -100,7 +100,7 @@ st.sidebar.caption("Ledger: PostgreSQL configured" if cloud_book else
 
 if view == "Forecast notebook":
     st.title("Forecast notebook")
-    st.caption(f"First-issued {asset.lower()} forecasts ({symbol}) saved in the forecast ledger. Each row is a forecast you actually opened. Times are UTC.")
+    st.caption(f"First-issued {asset.lower()} forecasts ({symbol}) saved in the forecast ledger. Each row is a first-issued forecast from a dashboard visit or the daily runner. Times are UTC.")
     try:
         rows = cloud_book.read() if cloud_book else read_notebook(book)
         st.caption("Ledger connected: PostgreSQL" if cloud_book else "Ledger connected: local SQLite")
@@ -323,6 +323,6 @@ with tab3:
     st.markdown("**Raw data & transparency**")
     st.download_button("Download cleaned price history (CSV)",result.historic.to_csv(index=False).encode("utf-8"),file_name=f"{asset.lower()}_history.csv",mime="text/csv")
     st.markdown(f"Yahoo Finance [{symbol} historical prices](https://finance.yahoo.com/quote/{symbol}/history/). Historical CSV can instead contain real spot prices, if your own data source provides them.")
-    st.caption("SilverSignal v0.3 · No accounts, no payments, no trade execution, no automatic monitoring. Models run locally wherever you host the Streamlit app.")
+    st.caption("SilverSignal v0.3 · No accounts, no payments, no trade execution, scheduled forecast recording when configured. Models run locally wherever you host the Streamlit app.")
 
 
