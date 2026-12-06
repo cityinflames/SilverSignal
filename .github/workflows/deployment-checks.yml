@@ -1,7 +1,7 @@
 name: SilverSignal deployment checks
 on:
   push:
-    branches: [fix/streamlit-entrypoint-cleanup, feature/durable-postgres-ledger]
+    branches: [fix/streamlit-entrypoint-cleanup, feature/durable-postgres-ledger, feature/daily-forecast-runner]
   pull_request:
     branches: [main]
   workflow_dispatch:
