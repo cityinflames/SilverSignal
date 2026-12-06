@@ -46,3 +46,22 @@ All eight tests passed from an extracted release copy. The Windows test environm
 ## v0.3 notebook verification
 
 All ten tests passed on Windows. Streamlit's element-tree test opened the dashboard with an injected feed, saved a forecast, and opened its notebook without another data request. A separate test reopened the database on successive calls, repeated a forecast with altered probabilities, advanced a controlled history through the fifth session, verified both Brier scores and direction calls, then changed that session's price and confirmed the original settlement survived. The UI harness used a socket-free event loop. Live Yahoo access and prospective accuracy were not verified.
+
+## Gold futures verification
+
+Retrieved 10 years of Yahoo GC=F closing prices via yfinance. Excluded the current New York calendar date. The packaged gold_gc_2016_2026.csv contains 2,515 observed closes from November 28, 2016 through November 25, 2026. Choose Gold and Bundled gold history to repeat these results. The existing silver model settings were applied without tuning on gold.
+
+| Sessions | Forecast dates | Model accuracy | Baseline accuracy | Model Brier | Baseline Brier |
+|---:|---:|---:|---:|---:|---:|
+| 5 | 565 | 60.35% | 58.23% | 0.2441 | 0.2439 |
+| 10 | 564 | 57.45% | 57.80% | 0.2598 | 0.2457 |
+| 20 | 561 | 56.51% | 60.96% | 0.2631 | 0.2431 |
+| 60 | 551 | 75.50% | 75.68% | 0.2285 | 0.2038 |
+
+The 20-session origins span August 7, 2024 through October 28, 2026. On the 29 non-overlapping outcomes, accuracy was 48.28% for the model and 58.62% for the baseline. Brier scores were 0.2836 and 0.2460. NO VERIFIED EDGE. Lower Brier is better. Live Yahoo history may change. Run python -m unittest discover -v in the project root to repeat the software checks.
+
+## Unified release checks
+
+All 17 tests passed on Linux. Streamlit AppTest opened separate SI=F, GC=F, HG=F, XEL and HE dashboards with controlled price feeds, verified the requested ticker and price units, revisited each forecast, reopened its SQLite notebook and checked that exactly one pending entry survived. Existing tests exercised settlement and the dividend calculators. These checks are software tests, not evidence of investment performance.
+
+The bundled HG=F archive has 2,515 closes from 2016-11-28 through 2026-11-25. On 561 overlapping 20-session forecast dates, model/baseline accuracy was 62.03%/63.10% and Brier was 0.2244/0.2400. These mixed results do not establish an edge. Live cloud deployment, physical phone rendering, and durability of the hosted filesystem have not been verified.
