@@ -5,8 +5,9 @@ import datetime as dt
 import io
 from pathlib import Path
 import math
-import sqlite3
+import os
 from forecast_notebook import notebook_path, read_notebook, update_notebook
+from postgres_notebook import PostgresBook
 
 import numpy as np
 import pandas as pd
@@ -88,13 +89,23 @@ book = notebook_path()
 if asset != "Silver":
     book = book.with_name(f"{asset.lower()}-forecasts.sqlite3")
 
+try:
+    database_url = st.secrets.get("SILVERSIGNAL_DATABASE_URL", os.environ.get("SILVERSIGNAL_DATABASE_URL"))
+except FileNotFoundError:
+    database_url = os.environ.get("SILVERSIGNAL_DATABASE_URL")
+cloud_book = PostgresBook(book, symbol, database_url) if database_url is not None else None
+st.sidebar.caption("Ledger: PostgreSQL configured" if cloud_book else
+                   "Ledger: local SQLite (host storage may be temporary)")
+
+
 if view == "Forecast notebook":
     st.title("Forecast notebook")
-    st.caption(f"First-issued {asset.lower()} forecasts ({symbol}) saved on this host. Each row is a forecast you actually opened. Times are UTC.")
+    st.caption(f"First-issued {asset.lower()} forecasts ({symbol}) saved in the forecast ledger. Each row is a forecast you actually opened. Times are UTC.")
     try:
-        rows = read_notebook(book)
-    except (OSError, sqlite3.Error) as exc:
-        st.error(f"Could not open the forecast notebook: {exc}")
+        rows = cloud_book.read() if cloud_book else read_notebook(book)
+        st.caption("Ledger connected: PostgreSQL" if cloud_book else "Ledger connected: local SQLite")
+    except Exception:
+        st.error("Could not open the forecast ledger. Check database configuration or connectivity. No fallback storage was used.")
         st.stop()
     if rows.empty:
         st.info(f"No {asset.lower()} forecasts recorded yet. Open the dashboard with {live_source} and select a horizon.")
@@ -192,13 +203,15 @@ except Exception as exc:
 
 if source == live_source:
     try:
-        recorded = update_notebook(book, result, period, pd.Timestamp.now(tz="UTC"))
+        now = pd.Timestamp.now(tz="UTC")
+        recorded = cloud_book.update(result, period, now) if cloud_book else update_notebook(book, result, period, now)
+        st.caption("Ledger connected: PostgreSQL" if cloud_book else "Ledger connected: local SQLite")
         if recorded:
             st.caption("Saved in Forecast notebook. The first call for this price date, horizon and history is kept.")
         else:
             st.caption("Price history is too old for a new notebook entry.")
-    except (OSError, sqlite3.Error) as exc:
-        st.warning(f"Forecast available, but the local notebook could not be updated: {exc}")
+    except Exception:
+        st.warning("Forecast available, but the ledger could not be updated. This forecast was not confirmed saved. No fallback storage was used.")
 
 if source == archive_option:
     st.info(f"Historical replay · {archive_credit}.")

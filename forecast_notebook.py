@@ -1,4 +1,4 @@
-"""First-issued Yahoo SI=F forecasts. All persistence is local to this user."""
+"""First-issued forecasts, with a local SQLite backend and shared scoring rules."""
 from contextlib import closing
 from pathlib import Path
 import math
@@ -27,6 +27,21 @@ def connect(path):
     return db
 
 
+def settlement_updates(pending, prices, market_day):
+    for row, origin, horizon, saved, original_price in pending:
+        if pd.Timestamp(origin) not in prices.index:
+            continue
+        if not math.isclose(float(prices.loc[pd.Timestamp(origin)]), original_price, rel_tol=1e-6):
+            continue  # Historical revision or split changed the price basis.
+        later = prices.loc[prices.index > pd.Timestamp(origin)]
+        if len(later) < horizon:
+            continue
+        target = later.index[horizon - 1].date()
+        if target >= market_day or target <= pd.Timestamp(saved).tz_convert("America/New_York").date():
+            continue
+        yield row, target.isoformat(), float(later.iloc[horizon - 1])
+
+
 def update_notebook(path, result, history, now):
     """Called only after a successful Yahoo forecast. Keep first issue and first settlement."""
     market_day = now.tz_convert("America/New_York").date()
@@ -34,20 +49,11 @@ def update_notebook(path, result, history, now):
     age = (market_day - result.last_date.date()).days
     with closing(connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        for row, origin, horizon, saved, original_price in db.execute(
-                "SELECT rowid, origin, horizon, saved_utc, origin_price FROM forecasts WHERE target IS NULL").fetchall():
-            if pd.Timestamp(origin) not in prices.index:
-                continue
-            if not math.isclose(float(prices.loc[pd.Timestamp(origin)]), original_price, rel_tol=1e-6):
-                continue  # Historical revision or split changed the price basis.
-            later = prices.loc[prices.index > pd.Timestamp(origin)]
-            if len(later) < horizon:
-                continue
-            target = later.index[horizon - 1].date()
-            if target >= market_day or target <= pd.Timestamp(saved).tz_convert("America/New_York").date():
-                continue
+        pending = db.execute(
+            "SELECT rowid, origin, horizon, saved_utc, origin_price FROM forecasts WHERE target IS NULL").fetchall()
+        for row, target, actual in settlement_updates(pending, prices, market_day):
             db.execute("UPDATE forecasts SET target=?, actual=? WHERE rowid=?",
-                       (target.isoformat(), float(later.iloc[horizon - 1]), row))
+                       (target, actual, row))
         if 1 <= age <= 4:
             db.execute("""INSERT INTO forecasts
                 (origin,horizon,history,model,saved_utc,origin_price,projected_price,model_up,baseline_up)
@@ -61,6 +67,10 @@ def update_notebook(path, result, history, now):
 def read_notebook(path):
     with closing(connect(path)) as db:
         rows = pd.read_sql_query("SELECT * FROM forecasts ORDER BY origin DESC, horizon, history", db)
+    return score_rows(rows)
+
+
+def score_rows(rows):
     settled = rows.actual.notna()
     observed = (rows.loc[settled, "actual"] > rows.loc[settled, "origin_price"]).astype(int)
     for col in ["model_up", "baseline_up"]:
