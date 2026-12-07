@@ -54,11 +54,16 @@ def show_history():
         if first <= pd.Timestamp(day) < last:
             presets[label] = pd.Timestamp(day)
     options = list(presets)
-    preset = st.selectbox("Starting point", options, key="wb_preset",
-                          index=options.index(ws.widget_default("wb_preset", ws.choice("preset", options, "Custom"))))
+    # Available presets depend on the chosen assets and their history.
+    preset_key = "wb_preset_" + "|".join(options)
+    saved_preset = ws.raw("preset", "Custom")
+    if saved_preset not in options:
+        st.warning("The saved starting preset is unavailable for these investments; using Custom.")
+    preset = st.selectbox("Starting point", options, key=preset_key,
+                          index=options.index(ws.widget_default(preset_key, ws.choice("preset", options, "Custom"))))
     lower, upper = first.date(), last.date()
     default_start = presets[preset].date()
-    requested_start = ws.date_value("start", default_start) if ws.raw("preset", "Custom") == preset else default_start
+    requested_start = ws.date_value("start", default_start) if saved_preset == preset or saved_preset not in options else default_start
     requested_end = ws.date_value("end", upper)
     if not lower <= requested_start <= upper or not lower <= requested_end <= upper:
         st.warning("A saved date is outside the available shared history. Dates are limited to the available range.")

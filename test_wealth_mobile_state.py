@@ -90,3 +90,16 @@ class MobileWealthStateTests(unittest.TestCase):
             self.assertEqual(app.date_input[0].value,date(2020,1,1))
             self.assertEqual(app.number_input[0].value,50.)
             self.assertTrue(app.warning)
+
+    def test_changing_assets_changes_available_presets_safely(self):
+        dates = pd.bdate_range("2000-01-03","2025-12-31")
+        long = fixture(dates,[10.]*len(dates))
+        short = long.loc["2021-01-01":]
+        with patch("wealth_builder.investment_history",side_effect=lambda s: short if s=="SLV" else long):
+            app = open_app({"wb_assets":"XEL","wb_preset":"Before the 2008 financial crisis"}).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox[0].value,"Before the 2008 financial crisis")
+            app.multiselect[0].set_value(["XEL","SLV"]).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox[0].value,"Custom")
+            self.assertTrue(app.warning)
