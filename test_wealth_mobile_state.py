@@ -44,7 +44,7 @@ class MobileWealthStateTests(unittest.TestCase):
             self.assertEqual(restored.number_input[0].value,3000.)
             self.assertFalse(restored.toggle[0].value)
             self.assertEqual(restored.metric[0].value,"$3,000.00")
-            self.assertTrue(any("2006-12-07" in item.proto.body and "$3,000.00" in item.proto.body for item in restored.get("code")))
+            self.assertTrue(any("2006-12-07" in str(item.proto) and "$3,000.00" in str(item.proto) for item in restored.get("code")))
             restored.toggle[0].set_value(True).run()
             self.assertEqual(restored.date_input[0].value,date(2006,12,7))
             self.assertEqual(restored.date_input[1].value,date(2024,12,6))
