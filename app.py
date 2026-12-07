@@ -53,6 +53,18 @@ def cached_model(prices: pd.DataFrame, horizon: int):
 
 st.logo(str(Path(__file__).with_name("silversignal-icon-1.png")))
 st.sidebar.markdown("### SilverSignal")
+# Preserve existing market links and widget order; Wealth Builder is independent.
+if st.query_params.get("workspace") == "wealth":
+    if st.sidebar.button("Market Intelligence", use_container_width=True):
+        del st.query_params["workspace"]
+        st.rerun()
+    from wealth_builder import show_wealth_builder
+    show_wealth_builder()
+    st.stop()
+if st.sidebar.button("Wealth Builder", use_container_width=True):
+    st.query_params["workspace"] = "wealth"
+    st.rerun()
+
 sections = (*FUTURES_SYMBOLS, "Stocks")
 requested = st.query_params.get("market", "silver").lower()
 initial = next((i for i, name in enumerate(sections) if name.lower() == requested), 0)
