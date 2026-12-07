@@ -1,7 +1,7 @@
 name: SilverSignal deployment checks
 on:
   push:
-    branches: [fix/streamlit-entrypoint-cleanup, feature/durable-postgres-ledger, feature/daily-forecast-runner, feature/wealth-builder, feature/dividend-discovery]
+    branches: [fix/streamlit-entrypoint-cleanup, feature/durable-postgres-ledger, feature/daily-forecast-runner, feature/wealth-builder, feature/dividend-discovery, feature/wealth-mobile-state]
   pull_request:
     branches: [main]
   workflow_dispatch:

@@ -2,6 +2,7 @@
 import pandas as pd
 import streamlit as st
 from wealth_engine import ASSETS, compare, project, shared_dates, validate_history
+import wealth_state as ws
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -15,7 +16,11 @@ def investment_history(symbol):
 def show_history():
     st.subheader("What If I'd Started?")
     st.caption("Compare identical contributions using actual historical fund and stock prices, not futures contracts.")
-    chosen = st.multiselect("Investments to compare", list(ASSETS), default=list(ASSETS), format_func=ASSETS.get)
+    saved_assets = list(dict.fromkeys(s for s in ws.raw("assets", ",".join(ASSETS)).split(",") if s in ASSETS))
+    chosen = st.multiselect("Investments to compare", list(ASSETS),
+                            default=ws.widget_default("wb_assets", saved_assets),
+                            key="wb_assets", format_func=ASSETS.get)
+    ws.save(assets=",".join(chosen))
     if not chosen:
         st.info("Select at least one investment.")
         return
@@ -48,15 +53,38 @@ def show_history():
                        ("Before the COVID crash", "2020-02-01")]:
         if first <= pd.Timestamp(day) < last:
             presets[label] = pd.Timestamp(day)
-    preset = st.selectbox("Starting point", list(presets))
-    start = st.date_input("Start date", presets[preset].date(), min_value=first.date(), max_value=last.date(),
-                          key=f"wealth_start_{','.join(chosen)}_{preset}")
-    end = st.date_input("End date", last.date(), min_value=first.date(), max_value=last.date(),
-                        key=f"wealth_end_{','.join(chosen)}")
-    monthly = st.radio("Contribution schedule", ["Monthly", "One time"], horizontal=True) == "Monthly"
+    options = list(presets)
+    # Available presets depend on the chosen assets and their history.
+    preset_key = "wb_preset_" + "|".join(options)
+    saved_preset = ws.raw("preset", "Custom")
+    if saved_preset not in options:
+        st.warning("The saved starting preset is unavailable for these investments; using Custom.")
+    preset = st.selectbox("Starting point", options, key=preset_key,
+                          index=options.index(ws.widget_default(preset_key, ws.choice("preset", options, "Custom"))))
+    lower, upper = first.date(), last.date()
+    default_start = presets[preset].date()
+    requested_start = ws.date_value("start", default_start) if saved_preset == preset or saved_preset not in options else default_start
+    requested_end = ws.date_value("end", upper)
+    if not lower <= requested_start <= upper or not lower <= requested_end <= upper:
+        st.warning("A saved date is outside the available shared history. Dates are limited to the available range.")
+    start_key = f"wb_start_{','.join(chosen)}_{preset}_{lower}_{upper}"
+    end_key = f"wb_end_{','.join(chosen)}_{lower}_{upper}"
+    start = st.date_input("Start date", ws.widget_default(start_key, max(lower,min(upper,requested_start))),
+                          min_value=lower, max_value=upper, key=start_key)
+    end = st.date_input("End date", ws.widget_default(end_key, max(lower,min(upper,requested_end))),
+                        min_value=lower, max_value=upper, key=end_key)
+    schedule_options = ["Monthly", "One time"]
+    schedule = st.radio("Contribution schedule", schedule_options, horizontal=True, key="wb_schedule",
+                        index=schedule_options.index(ws.widget_default("wb_schedule", ws.choice("schedule", schedule_options, "Monthly"))))
+    monthly = schedule == "Monthly"
+    default_amount = 50. if monthly else 1000.
+    amount_key = f"wb_amount_{monthly}"
+    saved_amount = ws.number("amount", default_amount, 1., 1000000.) if ws.raw("schedule", "Monthly") == schedule else default_amount
     amount = st.number_input("Contribution ($)", min_value=1., max_value=1000000.,
-                             value=50. if monthly else 1000., step=5., key=f"wealth_amount_{monthly}")
-    reinvest = st.toggle("Reinvest dividends", value=True)
+                             value=ws.widget_default(amount_key, saved_amount), step=5., key=amount_key)
+    reinvest = st.toggle("Reinvest dividends", value=ws.widget_default("wb_reinvest", ws.raw("reinvest","1") != "0"), key="wb_reinvest")
+    ws.save(preset=preset, start=start.isoformat(), end=end.isoformat(), schedule=schedule,
+            amount=amount, reinvest=int(reinvest))
     try:
         curves, summary = compare(histories, start, end, amount, monthly, reinvest)
     except ValueError as exc:
@@ -71,6 +99,15 @@ def show_history():
         "Asset max drawdown":"{:.1%}", "Cash dividends (no DRIP)":"${:,.2f}",
         "Reinvested ending value":"${:,.2f}"}))
     st.download_button("Export comparison CSV", summary.to_csv(), "wealth_comparison.csv", "text/csv")
+    lines = ["SilverSignal — Historical investment comparison",
+             f"Requested dates: {start} to {end}",
+             f"Actual purchase/valuation: {curves.index[0]:%Y-%m-%d} to {curves.index[-1]:%Y-%m-%d}",
+             f"{schedule}: ${amount:,.2f} | Dividends: {'reinvested' if reinvest else 'held as cash'}",
+             f"Total contributed per investment: ${curves.Contributed.iloc[-1]:,.2f}", ""]
+    for symbol, result in summary.iterrows():
+        lines.append(f"{ASSETS[symbol]}: ${result['Ending value']:,.2f} ending value; ${result['Gain/loss']:+,.2f} gain/loss")
+    lines.append("Historical data; excludes taxes, fees and inflation.")
+    ws.share_summary("\n".join(lines), "silversignal_comparison.txt")
     with st.expander("Available historical data"):
         st.dataframe(pd.DataFrame([{"Asset": ASSETS[s], "First available": h.index[0].date(),
                                    "Last available": h.index[-1].date()} for s,h in histories.items()]), hide_index=True)
@@ -80,18 +117,26 @@ def show_history():
 def show_future():
     st.subheader("What If I Start Today?")
     st.caption("Hypothetical scenarios, not predictions or promised returns. Enter your own assumptions.")
-    monthly = st.number_input("Monthly contribution ($)", min_value=0., max_value=1000000., value=50., step=5.)
-    initial = st.number_input("Starting balance ($)", min_value=0., max_value=10000000., value=0., step=100.)
-    years = st.slider("Years invested", 1, 50, 20)
-    inflation = st.number_input("Assumed annual inflation (%)", min_value=0., max_value=20., value=2.5, step=.5)
+    monthly = st.number_input("Monthly contribution ($)", min_value=0., max_value=1000000., step=5., key="wb_future_monthly",
+                              value=ws.widget_default("wb_future_monthly", ws.number("future_monthly",50.,0.,1000000.)))
+    initial = st.number_input("Starting balance ($)", min_value=0., max_value=10000000., step=100., key="wb_future_initial",
+                              value=ws.widget_default("wb_future_initial", ws.number("future_initial",0.,0.,10000000.)))
+    years = st.slider("Years invested", 1, 50, ws.widget_default("wb_future_years",ws.number("future_years",20,1,50,True)), key="wb_future_years")
+    inflation = st.number_input("Assumed annual inflation (%)", min_value=0., max_value=20., step=.5, key="wb_future_inflation",
+                                value=ws.widget_default("wb_future_inflation",ws.number("future_inflation",2.5,0.,20.)))
     cols = st.columns(3)
     scenarios = {}
+    rates = {}
     for col, name, default in zip(cols, ["Lower", "Middle", "Higher"], [3., 7., 10.]):
         with col:
-            rate = st.number_input(f"{name} annual return (%)", min_value=-90., max_value=50., value=default, step=.5)
+            rate_key = "future_" + name.lower()
+            rate = st.number_input(f"{name} annual return (%)", min_value=-90., max_value=50., step=.5, key="wb_"+rate_key,
+                                   value=ws.widget_default("wb_"+rate_key, ws.number(rate_key,default,-90.,50.)))
+            rates[rate_key] = rate
             result = project(monthly, years, rate, initial, inflation)
             scenarios[name] = result
             st.metric(f"{name} ending value", f"${result.iloc[-1]['Ending value']:,.0f}")
+    ws.save(future_monthly=monthly, future_initial=initial, future_years=years, future_inflation=inflation, **rates)
     graph = pd.DataFrame({name: rows["Ending value"] for name, rows in scenarios.items()})
     graph["Contributed"] = next(iter(scenarios.values()))["Contributed"]
     st.line_chart(graph, y_label="Nominal dollars")
@@ -103,7 +148,11 @@ def show_future():
 
 def show_wealth_builder():
     st.title("Wealth Builder")
-    mode = st.radio("Explore", ["What If I'd Started?", "What If I Start Today?", "Dividend Discovery"], horizontal=True)
+    st.caption("Your settings are saved in the browser address as you make changes. Bookmark it to return to this scenario.")
+    modes = ["What If I'd Started?", "What If I Start Today?", "Dividend Discovery"]
+    mode = st.radio("Explore", modes, horizontal=True, key="wb_mode",
+                    index=modes.index(ws.widget_default("wb_mode",ws.choice("mode",modes,modes[0]))))
+    ws.save(mode=mode)
     if mode == "What If I'd Started?":
         show_history()
     elif mode == "What If I Start Today?":
