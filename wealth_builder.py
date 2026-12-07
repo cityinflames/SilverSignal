@@ -103,8 +103,16 @@ def show_future():
 
 def show_wealth_builder():
     st.title("Wealth Builder")
-    mode = st.radio("Explore", ["What If I'd Started?", "What If I Start Today?"], horizontal=True)
+    mode = st.radio("Explore", ["What If I'd Started?", "What If I Start Today?", "Dividend Discovery"], horizontal=True)
     if mode == "What If I'd Started?":
         show_history()
-    else:
+    elif mode == "What If I Start Today?":
         show_future()
+    else:
+        from dividend_discovery import show_discovery
+        show_discovery()
+    with st.expander("Other investment research tools"):
+        st.caption("Independent websites for cross-checking results; their assumptions and available data may differ.")
+        st.link_button("Portfolio Visualizer", "https://www.portfoliovisualizer.com/backtest-portfolio")
+        st.link_button("Testfolio", "https://testfol.io/")
+        st.link_button("TenYears", "https://tenyears.app/")
