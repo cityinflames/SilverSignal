@@ -13,6 +13,24 @@ def investment_history(symbol):
     return rows.loc[rows.index < today]
 
 
+def withdrawal_amount(scope):
+    key = scope + "_withdraw"
+    enabled = st.toggle("Take a one-time withdrawal", key="wb_" + key,
+                        value=ws.widget_default("wb_" + key, ws.raw(key, "0") == "1"))
+    ws.save(**{key: int(enabled)})
+    if not enabled:
+        return 0.
+    name = key + "_amount"
+    amount = st.number_input("Withdrawal requested ($)", min_value=0.01, max_value=10000000.,
+                             value=ws.widget_default("wb_" + name, ws.number(name, 2000., .01, 10000000.)),
+                             key="wb_" + name)
+    ws.save(**{name: amount})
+    st.caption("Cash withdrawn is capped at the available balance. Scheduled deposits continue. "
+               "Growth forgone compares leaving the money invested with taking the cash. "
+               "A negative figure means the withdrawal avoided a loss.")
+    return amount
+
+
 def show_history():
     st.subheader("What If I'd Started?")
     st.caption("Compare identical contributions using actual historical fund and stock prices, not futures contracts.")
@@ -85,16 +103,30 @@ def show_history():
     reinvest = st.toggle("Reinvest dividends", value=ws.widget_default("wb_reinvest", ws.raw("reinvest","1") != "0"), key="wb_reinvest")
     ws.save(preset=preset, start=start.isoformat(), end=end.isoformat(), schedule=schedule,
             amount=amount, reinvest=int(reinvest))
+    withdrawal = withdrawal_amount("history")
+    day = None
+    if withdrawal and start <= end:
+        saved_day = ws.date_value("withdraw_date", end)
+        key = f"wb_withdraw_date_{start}_{end}"
+        day = st.date_input("Withdrawal date", ws.widget_default(key, max(start, min(end, saved_day))),
+                            min_value=start, max_value=end, key=key)
+        ws.save(withdraw_date=day.isoformat())
+        st.caption("Uses the first shared trading close on or after this date, after any same-day dividend and deposit. "
+                   "Available cash dividends are withdrawn first.")
     try:
-        curves, summary = compare(histories, start, end, amount, monthly, reinvest)
+        curves, summary = compare(histories, start, end, amount, monthly, reinvest, withdrawal, day)
     except ValueError as exc:
         st.error(str(exc))
         return
     st.metric("Total contributed per investment", f"${curves.Contributed.iloc[-1]:,.2f}")
     st.caption(f"First common purchase {curves.index[0]:%b %d, %Y}; valued {curves.index[-1]:%b %d, %Y}.")
     st.line_chart(curves.rename(columns=ASSETS), y_label="Account value ($)")
+    if withdrawal:
+        summary = summary.drop(columns=["Cash dividends (no DRIP)", "Reinvested ending value"])
+        st.caption("Ending value is the balance still invested. Gain/loss includes the cash taken home.")
     table = summary.rename(index=ASSETS)
     st.dataframe(table.style.format({"Contributed":"${:,.2f}", "Ending value":"${:,.2f}",
+        "Cash withdrawn":"${:,.2f}", "Without withdrawal":"${:,.2f}", "Growth forgone":"${:,.2f}",
         "Gain/loss":"${:,.2f}", "Return on contributions":"{:+.1%}",
         "Asset max drawdown":"{:.1%}", "Cash dividends (no DRIP)":"${:,.2f}",
         "Reinvested ending value":"${:,.2f}"}))
@@ -106,6 +138,10 @@ def show_history():
              f"Total contributed per investment: ${curves.Contributed.iloc[-1]:,.2f}", ""]
     for symbol, result in summary.iterrows():
         lines.append(f"{ASSETS[symbol]}: ${result['Ending value']:,.2f} ending value; ${result['Gain/loss']:+,.2f} gain/loss")
+        if withdrawal:
+            lines.append(f"Requested ${withdrawal:,.2f}; withdrew ${result['Cash withdrawn']:,.2f} on "
+                         f"{result['Withdrawal date']}; without withdrawal ${result['Without withdrawal']:,.2f}; "
+                         f"growth forgone ${result['Growth forgone']:,.2f}.")
     lines.append("Historical data; excludes taxes, fees and inflation.")
     ws.share_summary("\n".join(lines), "silversignal_comparison.txt")
     with st.expander("Available historical data"):
@@ -124,6 +160,16 @@ def show_future():
     years = st.slider("Years invested", 1, 50, ws.widget_default("wb_future_years",ws.number("future_years",20,1,50,True)), key="wb_future_years")
     inflation = st.number_input("Assumed annual inflation (%)", min_value=0., max_value=20., step=.5, key="wb_future_inflation",
                                 value=ws.widget_default("wb_future_inflation",ws.number("future_inflation",2.5,0.,20.)))
+    withdrawal = withdrawal_amount("future")
+    month = None
+    if withdrawal:
+        limit = 12 * years
+        key = f"wb_withdraw_month_{limit}"
+        month = st.number_input("Withdrawal month (120 = end of year 10)", min_value=1, max_value=limit,
+                                value=ws.widget_default(key, ws.number("withdraw_month", min(120, limit), 1, limit, True)),
+                                key=key)
+        ws.save(withdraw_month=month)
+        st.caption("Withdrawal occurs after that month's contribution.")
     cols = st.columns(3)
     scenarios = {}
     rates = {}
@@ -133,7 +179,7 @@ def show_future():
             rate = st.number_input(f"{name} annual return (%)", min_value=-90., max_value=50., step=.5, key="wb_"+rate_key,
                                    value=ws.widget_default("wb_"+rate_key, ws.number(rate_key,default,-90.,50.)))
             rates[rate_key] = rate
-            result = project(monthly, years, rate, initial, inflation)
+            result = project(monthly, years, rate, initial, inflation, withdrawal, month)
             scenarios[name] = result
             st.metric(f"{name} ending value", f"${result.iloc[-1]['Ending value']:,.0f}")
     ws.save(future_monthly=monthly, future_initial=initial, future_years=years, future_inflation=inflation, **rates)
@@ -142,6 +188,8 @@ def show_future():
     st.line_chart(graph, y_label="Nominal dollars")
     table = pd.DataFrame({name: rows.iloc[-1] for name, rows in scenarios.items()}).T
     table["Investment growth"] = table["Ending value"]-table["Contributed"]
+    if withdrawal:
+        table["Investment growth"] += table["Cash withdrawn"]
     st.dataframe(table.style.format("${:,.2f}"))
     st.caption("Effective annual return compounded monthly; contributions at each month-end. Today's dollars discount ending value by assumed inflation. No taxes or fees. Constant rates do not model market volatility, losses along the way or dividend uncertainty.")
 
